@@ -4244,6 +4244,15 @@ msgstr "切り抜きで、黄金螺旋または三角形を回転"
 msgid "Show the frame as it was, and back"
 msgstr "編集前の写真を表示、および元に戻る"
 
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Show the Original beside the edit, and back"
+msgstr "編集前の写真を表示、および元に戻る"
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Side by side or split"
+msgstr ""
+
 #. Keys sheet: a heading
 #: crates/greycard-ui/src/keys.rs
 msgid "Sliders"

@@ -2735,6 +2735,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 // or sent again when it no longer matches.
                 focus_pending: _,
                 original: _,
+                // Keyed by the frame, and asked for again for another.
+                beside: _,
                 neighbors_sent: _,
                 people_all: _,
                 // No path, or the open frame's by key or by look.

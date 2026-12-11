@@ -4236,6 +4236,15 @@ msgstr "자르기에서 황금 나선 또는 삼각형 돌리기"
 msgid "Show the frame as it was, and back"
 msgstr "편집 전 사진 표시, 다시 누르면 돌아가기"
 
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Show the Original beside the edit, and back"
+msgstr "편집 전 사진 표시, 다시 누르면 돌아가기"
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Side by side or split"
+msgstr ""
+
 #. Keys sheet: a heading
 #: crates/greycard-ui/src/keys.rs
 msgid "Sliders"

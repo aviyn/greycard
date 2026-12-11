@@ -4209,6 +4209,14 @@ msgstr ""
 msgid "Show the frame as it was, and back"
 msgstr ""
 
+#: crates/greycard-ui/src/keys.rs
+msgid "Show the Original beside the edit, and back"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Side by side or split"
+msgstr ""
+
 #. Keys sheet: a heading
 #: crates/greycard-ui/src/keys.rs
 msgid "Sliders"

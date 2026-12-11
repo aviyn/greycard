@@ -15,6 +15,7 @@ import { Tips, EdgeArrow, PanelButton, Segmented, Typing, SliderKeys, ButtonKeys
 export { Typing, TypedNumber, SliderKeys, ButtonKeys, MaskModels } from "controls.slint";
 import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FilterChip, FacetRow, FacetRange, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, SidebarEntry } from "structs.slint";
 import { CullSection } from "panel/cull.slint";
+import { BesidePane } from "panel/beside.slint";
 import { AdjustmentsList, AdjustmentsSection } from "panel/mask.slint";
 import { CameraSection, LookSection } from "panel/assets.slint";
 import { PresetsSection, PresetWords } from "panel/presets.slint";
@@ -114,6 +115,33 @@ export component App inherits Window {
     /// again.
     in-out property <bool> original-on: false;
     callback original-key();
+    // The Original beside the edit (Y), side by side or split by a
+    // divider (Shift+Y), and the window's picture of it.
+    in-out property <bool> beside-on: false;
+    in-out property <bool> beside-split: false;
+    in-out property <float> beside-at: 0.5;
+    in property <image> beside-texture;
+    // The Original on its way: the edit's status line says "Original"
+    // and runs its bar, as for the backslash, and the view shows once
+    // the Original is in hand.
+    in property <bool> beside-busy;
+    // An Original of the frame is drawn, or the next is on its way after
+    // one was: the view is laid out.
+    in property <bool> beside-ready;
+    property <bool> beside-shows: root.beside-on && !root.cull-mode && root.beside-ready;
+    // The Original's pane's word, the backslash's.
+    in property <string> beside-label;
+    callback beside-key();
+    callback beside-layout();
+    // A tool that works on the picture under the pointer, or a view
+    // other than Develop's Loupe: the view goes off, as an edit turns
+    // the Original off, and Y does not bring it back meanwhile.
+    property <bool> beside-gone: root.crop-mode || root.placing != "" || root.picking != ""
+        || root.retouch-mode != "" || root.cull-mode || root.grid-open
+        || (root.lightbox && !root.lightbox-loupe);
+    changed beside-gone => {
+        if (root.beside-gone && root.beside-on) { root.beside-key(); }
+    }
     callback original-off();
     /// The mat around the fitted picture, on or off.
     callback mat-key();
@@ -4397,6 +4425,30 @@ export component App inherits Window {
                 if (!e.repeat) { root.original-key(); }
                 return accept;
             }
+            // The Original beside the edit, in the Loupe, and side by
+            // side or split. Held, once.
+            if (chord == "Y" && !root.grid-open && !root.cull-mode
+                && (!root.lightbox || root.lightbox-loupe)) {
+                if (!e.repeat && (root.beside-on || !root.beside-gone)) { root.beside-key(); }
+                return accept;
+            }
+            if (chord == "Shift+Y" && !root.grid-open && !root.cull-mode
+                && (!root.lightbox || root.lightbox-loupe)) {
+                // Only where the view can come on: a tool in hand switches
+                // nothing unseen.
+                if (!e.repeat && (root.beside-on || !root.beside-gone)) {
+                    let was-on = root.beside-on;
+                    root.beside-split = !root.beside-split;
+                    if (!was-on) { root.beside-key(); }
+                    // A frame the view cannot come on over keeps the
+                    // layout it had: nothing is switched unseen.
+                    if (!root.beside-on) {
+                        root.beside-split = !root.beside-split;
+                    }
+                    root.beside-layout();
+                }
+                return accept;
+            }
             if (chord == "Z" && !root.grid-open) { root.zoom-key(3); return accept; }
             if (chord == "F" && !root.grid-open) { root.mat-key(); return accept; }
             if (chord == "S" && !root.grid-open) {
@@ -4550,6 +4602,38 @@ export component App inherits Window {
             // after the grid (below), so that the grid, which covers
             // the rest of the window, leaves it showing.
             if !root.left-hidden: Rectangle { width: root.left-w; }
+            // The Original side by side with the edit: as wide as the
+            // viewport, which keeps the right half, with a gap between.
+            if root.beside-shows && !root.beside-split: beside-pane := BesidePane {
+                // No width of its own, as the viewport has none: the row's
+                // stretch makes the two one size, whatever each picture is.
+                horizontal-stretch: 1;
+                preferred-width: 0px;
+                typing: root.snapshot-editing >= 0 || SliderKeys.holder != 0 || Typing.editing
+                    || Typing.boxes > 0;
+                source: root.beside-texture;
+                canvas: root.canvas-colors[root.canvas-choice];
+                label: root.beside-label;
+                plate-ground: root.canvas-light ? Theme.over-plate-dense : #00000099;
+                plate-hidden: root.all-hidden();
+                pan(a, b) => { root.pan(a, b); }
+                zoom(a, b, c) => { root.zoom(a, b, c); }
+                wheel-pan(a, b) => { root.wheel-pan(a, b); }
+                toggle-zoom(a, b) => { root.toggle-zoom(a, b); }
+                focus-keys => { if (!root.menu-shown()) { keys.focus(); } }
+                // As over the edit: the frame menu, and the middle
+                // button's pan through the viewport's own, the two
+                // halves being one size at one zoom and pan.
+                ctrl-click-menu: root.ctrl-click-menu;
+                menu-shown => { return root.menu-shown(); }
+                frame-menu(x, y) => { root.frame-menu-at(-1, x, y); }
+                middle(e, x, y) => { view.middle-event(e, x, y, false); }
+            }
+            // The compare view's gap (`zoom::TILE_GAP`), in the canvas.
+            if root.beside-shows && !root.beside-split: Rectangle {
+                width: 4phx;
+                background: root.canvas-colors[root.canvas-choice];
+            }
             // Viewport. Everything drawn over the picture — a mask's
             // outline and handles, the brush under the pointer, the
             // crop's shade — is placed in view pixels off a geometry
@@ -4559,6 +4643,19 @@ export component App inherits Window {
             // viewport clips, or that work is drawn over the left bar
             // and the filmstrip and takes their clicks besides.
             view := Viewport {
+                horizontal-stretch: 1;
+                // No width of its own from the picture it shows: the row
+                // gives it the room, beside the Original's pane too.
+                preferred-width: 0px;
+                // Side by side, the edit's half starts at the window's
+                // middle, where the filmstrip's arrow sits: its status
+                // line starts past the arrow.
+                plate-inset: root.beside-shows && !root.beside-split
+                    ? max(0px, strip-arrow.x + strip-arrow.width - self.absolute-position.x)
+                    : 0px;
+                beside-split: root.beside-shows && root.beside-split;
+                beside: root.beside-texture;
+                beside-at <=> root.beside-at;
                 typing: root.snapshot-editing >= 0 || SliderKeys.holder != 0 || Typing.editing
                     || Typing.boxes > 0;
                 zoom(a, b, c) => { root.zoom(a, b, c); }
@@ -4654,7 +4751,9 @@ export component App inherits Window {
                 canvas-choice <=> root.canvas-choice;
                 canvas-colors: root.canvas-colors;
                 canvas-light: root.canvas-light;
-                busy: root.busy || root.import-running;
+                // The Original on its way runs the status line's bar, as
+                // the backslash's does.
+                busy: root.busy || root.import-running || (root.beside-on && root.beside-busy);
                 retouch-mode <=> root.retouch-mode;
                 patch-size <=> root.patch-size;
                 patch-feather <=> root.patch-feather;

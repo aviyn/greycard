@@ -484,6 +484,16 @@ pub(crate) const TABLE: &[Group] = &[
                 &["\\"],
                 marked::tr!("Show the frame as it was, and back"),
             ),
+            act(
+                "before-after",
+                &["Y"],
+                marked::tr!("Show the Original beside the edit, and back"),
+            ),
+            act(
+                "before-after-layout",
+                &["Shift+Y"],
+                marked::tr!("Side by side or split"),
+            ),
         ],
     },
     // A focused slider's own (`EditSlider` in greycard-slint's

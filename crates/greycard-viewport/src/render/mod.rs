@@ -30,6 +30,8 @@ mod magnified_tests;
 pub mod magnify;
 pub(crate) mod minify;
 mod osharp;
+#[cfg(test)]
+mod sibling_tests;
 pub use lend::STAND_IN_SIDE;
 mod peaking;
 pub mod reduce;
@@ -488,6 +490,21 @@ impl Renderer {
             .get_mut()
             .unwrap_or_else(|e| e.into_inner())
             .build = build;
+    }
+
+    /// A second renderer on this one's device and queue, building its
+    /// variants as this one does: for a picture drawn beside this
+    /// one's (the before and after view), with its own source, guide,
+    /// planes, look, and target.
+    pub fn sibling(&self) -> Self {
+        let build = self
+            .variants
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .build;
+        let mut sibling = Self::new(&self.device, &self.queue);
+        sibling.set_variant_build(build);
+        sibling
     }
 
     /// Under [`VariantBuild::Checked`]: every draw through a variant

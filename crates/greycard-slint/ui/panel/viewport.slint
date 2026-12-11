@@ -123,6 +123,14 @@ export component Viewport inherits Rectangle {
     in property <bool> original: false;
     callback original-off();
     property <bool> bare: root.placeholder || root.original;
+    // The frame's Original split against the edit (Shift+Y): drawn
+    // left of the divider, at `beside-at` of the width, under every
+    // overlay; the edit right of it. The picture is the window's, at
+    // the viewport's size, zoom, and pan.
+    in property <bool> beside-split;
+    in property <image> beside;
+    in-out property <float> beside-at: 0.5;
+    property <bool> beside-shows: root.beside-split && !root.culling && root.beside.width > 0;
     in property <[CompareTile]> compare-tiles;
     /// Culling: the frame on screen's badge in the corner, or one on
     /// each compared tile, and a word for the last key pressed.
@@ -283,6 +291,10 @@ export component Viewport inherits Rectangle {
     in property <string> placeholder-status;
     /// The plate put away with the panels, by Tab.
     in property <bool> plate-hidden: false;
+    // How far the status line's plate starts in from the left: past the
+    // filmstrip's arrow, where that arrow sits over the viewport's left
+    // edge (the before and after view's edit half).
+    in property <length> plate-inset: 0px;
     in-out property <int> canvas-choice;
     in property <[color]> canvas-colors;
     /// A light surround (white): the plates and badges, which often
@@ -350,7 +362,7 @@ export component Viewport inherits Rectangle {
     // coordinates, from the picture's own area (`view`) or another.
     // Another button's release while it pans takes the window's hold
     // on the pan with it, and ends it.
-    function middle-event(e: PointerEvent, x: length, y: length, view: bool) {
+    public function middle-event(e: PointerEvent, x: length, y: length, view: bool) {
         if (e.kind == PointerEventKind.down && e.button == PointerEventButton.middle) {
             root.focus-keys();
             root.mid-down = true;
@@ -405,6 +417,21 @@ export component Viewport inherits Rectangle {
         width: 100%;
         height: 100%;
         image-fit: fill;
+    }
+    if root.beside-shows: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width * root.beside-at;
+        height: 100%;
+        clip: true;
+        Image {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            image-fit: fill;
+            source: root.beside;
+        }
     }
     // Putting the tool down, or picking another, drops a part of a
     // step the wheel had added up.
@@ -1665,7 +1692,7 @@ export component Viewport inherits Rectangle {
     plate := Rectangle {
         visible: !root.plate-hidden
             && (status-text.text != "" || root.busy || root.filling || root.sync-note != "");
-        x: Theme.space-3;
+        x: Theme.space-3 + root.plate-inset;
         y: parent.height - self.height - Theme.space-3;
         width: status-text.width + 2 * Theme.space-3 + (root.busy || root.filling ? 72px : 0)
             + (root.sync-note != "" ? sync-text.width + Theme.space-3 : 0);
@@ -1733,6 +1760,26 @@ export component Viewport inherits Rectangle {
             height: 100%;
             TouchArea {
                 clicked => { root.sync-retry(); }
+            }
+        }
+    }
+    // The split's divider, over everything else, dragged across.
+    if root.beside-shows: Rectangle {
+        x: root.width * root.beside-at - 6px;
+        y: 0;
+        width: 12px;
+        height: 100%;
+        Rectangle {
+            width: 2px;
+            height: 100%;
+            background: Theme.over-text;
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.col-resize;
+            moved => {
+                if (self.pressed) {
+                    root.beside-at = clamp((parent.x + self.mouse-x) / root.width, 0.02, 0.98);
+                }
             }
         }
     }

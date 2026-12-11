@@ -4318,6 +4318,15 @@ msgstr "In de uitsnede de gulden spiraal of de driehoeken draaien"
 msgid "Show the frame as it was, and back"
 msgstr "De foto tonen zoals hij was, en terug"
 
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Show the Original beside the edit, and back"
+msgstr "De foto tonen zoals hij was, en terug"
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Side by side or split"
+msgstr ""
+
 #. Keys sheet: a heading
 #: crates/greycard-ui/src/keys.rs
 msgid "Sliders"

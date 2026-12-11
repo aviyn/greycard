@@ -4309,6 +4309,15 @@ msgstr "Nel ritaglio, gira la spirale aurea o i triangoli"
 msgid "Show the frame as it was, and back"
 msgstr "Mostra la foto com'era, e ritorno"
 
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Show the Original beside the edit, and back"
+msgstr "Mostra la foto com'era, e ritorno"
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Side by side or split"
+msgstr ""
+
 #. Keys sheet: a heading
 #: crates/greycard-ui/src/keys.rs
 msgid "Sliders"

@@ -4312,6 +4312,15 @@ msgstr "Beim Zuschneiden die goldene Spirale oder die Dreiecke drehen"
 msgid "Show the frame as it was, and back"
 msgstr "Das Bild zeigen, wie es war, und zurück"
 
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Show the Original beside the edit, and back"
+msgstr "Das Bild zeigen, wie es war, und zurück"
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Side by side or split"
+msgstr ""
+
 #. Keys sheet: a heading
 #: crates/greycard-ui/src/keys.rs
 msgid "Sliders"

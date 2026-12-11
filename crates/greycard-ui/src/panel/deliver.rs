@@ -932,6 +932,21 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
         } => {
             release_thumbnails();
             let mut st = state.borrow_mut();
+            // The Original beside the edit, under a generation of its
+            // own: neither the edit's develop nor stale for one.
+            if crate::panel::beside::is_ours(generation) {
+                let landed = Landed {
+                    image,
+                    kind,
+                    guide,
+                    planes,
+                    white,
+                    generation,
+                    full: None,
+                };
+                crate::panel::beside::landed(&mut st, app, generation, &landed);
+                return;
+            }
             if generation != st.develop.generation {
                 return;
             }
@@ -1244,6 +1259,10 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 );
                 app.set_status(crate::panel::original::word().into());
                 crate::panel::plate::stands(&mut st, app);
+            } else if st.develop.beside.on {
+                // The before and after view's word, where the landing
+                // has nothing else to say.
+                crate::panel::beside::edit_said(&mut st, app);
             }
             // The picture the viewport draws from the next frame on,
             // whether it takes a camera picture's place or stands
@@ -1355,10 +1374,16 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             let mut st = state.borrow_mut();
             // Recorded whether or not the develop is still the wanted one.
             tracing::error!("failed: {message}");
+            if crate::panel::beside::is_ours(generation) {
+                crate::panel::beside::failed(&mut st, app, generation, &message);
+                return;
+            }
             if generation == st.develop.generation {
                 app.set_status(tr!("failed: {message}", message = message).into());
                 crate::panel::plate::unstand(&mut st);
                 app.set_busy(false);
+                // No Original comes over a develop that failed.
+                crate::panel::beside::edit_failed(&mut st, app, generation);
                 // No fill of it is coming, nor a settle.
                 st.develop.fills_pending.clear();
                 st.develop.highlight_pending = false;

@@ -263,6 +263,10 @@ pub(crate) fn enter_cull(st: &mut State, app: &App, compare: usize) {
     put_tools_down(st, app);
     // Cull draws no develop: the Original's kept pictures go.
     crate::panel::original::forget(st);
+    // The view goes off with it, and lets its renderer go.
+    crate::panel::beside::off(st, app);
+    crate::panel::beside::left_frame(st);
+    crate::panel::beside::let_picture_go(st, app);
     app.set_original_on(false);
     if st.current.is_some() {
         let outgoing = read_edit(app, &st.develop.edit, st.develop.target);
