@@ -739,6 +739,9 @@ pub(crate) fn cull_select(st: &mut State, app: &App, cell: usize) {
         return;
     };
     let was = st.current;
+    // The zoom kept between frames, with the Settings switch: the
+    // view left noted before the frame changes.
+    crate::panel::viewport::leaving(st, app, cell);
     // Culling reaching a frame reads its whole sidecar, if it was
     // standing in from its row: the history panel and the keys want
     // it, and leaving the mode develops it. One under a root that is
@@ -1196,9 +1199,12 @@ pub(crate) fn stood_view(st: &State, generation: u64) -> Option<crate::owners::S
 ///
 /// Fitted, whatever the view was at: a file chosen opens fitted, and
 /// a magnified screen-size copy in between would be a blur that jumps
-/// twice. The one exception is the session's first open
-/// (`zoom_stands`), where the zoom is the command line's and stands
-/// into the develop, so `--zoom 1` opens at 1:1.
+/// twice. One exception is the session's first open (`zoom_stands`),
+/// where the zoom is the command line's and stands into the develop,
+/// so `--zoom 1` opens at 1:1. The other is the Settings switch to keep
+/// the zoom between frames: the view carried from the frame left
+/// (`viewport::leaving`) goes on the picture, and into the develop
+/// from it as a zoom chosen there does (`stood_view`).
 fn placeholder_arrived(st: &mut State, app: &App, cell: usize) {
     let Some(preview) = st.culling.hold.as_ref().and_then(|h| h.cache.best(cell)) else {
         return;
@@ -1225,7 +1231,13 @@ fn placeholder_arrived(st: &mut State, app: &App, cell: usize) {
     // `--snapshot-placeholder` with `--zoom` keeps the zoom on the
     // frame it steps to, for a capture of a stand-in zoomed in.
     let captured = st.launch.snapshot_placeholder && st.develop.zoom > 0.0;
-    if !st.launch.zoom_stands && !captured {
+    // With the zoom kept between frames, the view carried from the
+    // frame left, placed as the picture is laid out (`lay_out_current`).
+    if let Some(arriving) = crate::panel::viewport::arriving_for(st, cell) {
+        let (zoom, free) = (arriving.zoom, arriving.free);
+        st.develop.zoom = zoom;
+        st.develop.zoom_free = free;
+    } else if !st.launch.zoom_stands && !captured {
         st.develop.zoom = 0.0;
     }
     st.develop.image_size = (0, 0);
@@ -1513,7 +1525,10 @@ fn lay_out_current(
     let carried = before
         .filter(|b| st.develop.zoom > 0.0 && st.develop.image_size != (0, 0) && *b != laid)
         .and_then(|b| crate::panel::viewport::carried_center(&b, &laid, st.develop.center));
-    if let Some(center) = carried {
+    // A frame arrived at with the zoom kept between frames: the place
+    // carried to it, the same spot of a frame of any size.
+    let arrived = crate::panel::viewport::take_arriving(st, &laid.of, full);
+    if let Some(center) = arrived.or(carried) {
         st.develop.image_size = size;
         st.develop.center = center;
     } else if size != st.develop.image_size {

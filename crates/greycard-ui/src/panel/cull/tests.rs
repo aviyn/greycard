@@ -2287,6 +2287,198 @@ fn frames_arrowed_through_while_zoomed_open_fitted() {
     assert_eq!(view_of(&state).0, 0.0, "3 opens fitted");
 }
 
+/// Frame 0 of a developed window viewed at 1:1 on the point three
+/// quarters across and a quarter down, the zoom kept between frames.
+fn kept_at_one_to_one(dir: &str) -> (App, Rc<Shared>, Rc<Worker>) {
+    let (app, state, worker) = developed_window(4, Some(dir));
+    app.set_keep_zoom(true);
+    let mut st = state.borrow_mut();
+    assert_eq!(st.develop.image_size, (6000, 4000));
+    st.develop.zoom = 1.0;
+    st.develop.center = (4500.0, 1000.0);
+    drop(st);
+    (app, state, worker)
+}
+
+/// With the zoom kept between frames, a step at 1:1 in Develop opens
+/// the next frame at 1:1 on the same spot: on its camera picture
+/// standing in, and on its develop when that lands.
+#[test]
+fn with_the_zoom_kept_a_step_lands_at_one_to_one_on_the_same_spot() {
+    let (app, state, _worker) = kept_at_one_to_one("keep-stand-in");
+    app.invoke_select(1);
+    let loaded = camera_picture(&state.borrow(), 1, (6000, 4000));
+    deliver_preview(&app, loaded);
+    lay_out_stand_in(&app, &state);
+    near_view(view_of(&state), (1.0, (4500.0, 1000.0)), "on the stand-in");
+    land_and_lay_out(&app, &state, (6000, 4000));
+    near_view(view_of(&state), (1.0, (4500.0, 1000.0)), "on the develop");
+}
+
+/// With no camera picture to stand in, the develop of the frame
+/// stepped to lands at the zoom kept, on the same spot of a frame of
+/// another shape: a portrait after a landscape.
+#[test]
+fn with_the_zoom_kept_a_develop_with_no_stand_in_lands_on_the_same_spot() {
+    let (app, state, _worker) = kept_at_one_to_one("keep-no-stand-in");
+    app.invoke_select(1);
+    assert_eq!(standing_in(&state.borrow()), None);
+    land_and_lay_out(&app, &state, (4000, 6000));
+    near_view(view_of(&state), (1.0, (3000.0, 1500.0)), "the same spot");
+}
+
+/// A frame zoomed into, left, and come back to returns at its own
+/// place, at the zoom carried; a frame not seen yet takes the place
+/// of the frame left.
+#[test]
+fn with_the_zoom_kept_a_frame_comes_back_at_its_own_place() {
+    let (app, state, _worker) = kept_at_one_to_one("keep-own-place");
+    app.invoke_select(1);
+    land_and_lay_out(&app, &state, (6000, 4000));
+    {
+        let mut st = state.borrow_mut();
+        st.develop.zoom = 2.0;
+        st.develop.center = (1500.0, 2000.0);
+    }
+    app.invoke_select(0);
+    land_and_lay_out(&app, &state, (6000, 4000));
+    near_view(view_of(&state), (2.0, (4500.0, 1000.0)), "frame 0's own");
+    app.invoke_select(1);
+    land_and_lay_out(&app, &state, (6000, 4000));
+    near_view(view_of(&state), (2.0, (1500.0, 2000.0)), "frame 1's own");
+    app.invoke_select(2);
+    land_and_lay_out(&app, &state, (6000, 4000));
+    near_view(view_of(&state), (2.0, (1500.0, 2000.0)), "the place left");
+}
+
+/// The zoom kept between frames keeps a fit too: a step at fit
+/// stays fitted under the stand-in and the develop.
+#[test]
+fn with_the_zoom_kept_a_step_at_fit_stays_fitted() {
+    let (app, state, _worker) = developed_window(4, Some("keep-fit"));
+    app.set_keep_zoom(true);
+    assert_eq!(view_of(&state).0, 0.0);
+    app.invoke_select(1);
+    let loaded = camera_picture(&state.borrow(), 1, (6000, 4000));
+    deliver_preview(&app, loaded);
+    lay_out_stand_in(&app, &state);
+    assert_eq!(view_of(&state).0, 0.0, "fitted under the stand-in");
+    land_and_lay_out(&app, &state, (6000, 4000));
+    assert_eq!(view_of(&state), (0.0, (3000.0, 2000.0)), "and the develop");
+}
+
+/// A fit asked for while the frame stepped to develops is the view
+/// it lands at: the view carried from the frame left gives way.
+#[test]
+fn with_the_zoom_kept_a_fit_asked_for_before_the_develop_lands_stays() {
+    let (app, state, _worker) = kept_at_one_to_one("keep-fit-asked");
+    app.invoke_select(1);
+    app.invoke_reset_view();
+    land_and_lay_out(&app, &state, (6000, 4000));
+    assert_eq!(view_of(&state).0, 0.0, "fitted, as asked");
+}
+
+/// The switch turned off while the frame stepped to develops: the
+/// frame opens fitted, as with the switch never on.
+#[test]
+fn with_the_zoom_kept_turned_off_before_the_develop_lands_it_opens_fitted() {
+    let (app, state, _worker) = kept_at_one_to_one("keep-turned-off");
+    app.invoke_select(1);
+    app.set_keep_zoom(false);
+    app.invoke_keep_zoom_changed();
+    land_and_lay_out(&app, &state, (6000, 4000));
+    assert_eq!(view_of(&state).0, 0.0, "fitted");
+}
+
+/// A level named on the stand-in, after a free zoom carried, is the
+/// view the develop lands at, named as it was chosen: the stand-in
+/// laid out took the carried view, which never reaches the develop.
+#[test]
+fn with_the_zoom_kept_a_level_named_on_the_stand_in_is_the_one_kept() {
+    let (app, state, _worker) = kept_at_one_to_one("keep-named-on-stand-in");
+    state.borrow_mut().develop.zoom_free = true;
+    app.invoke_select(1);
+    let loaded = camera_picture(&state.borrow(), 1, (6000, 4000));
+    deliver_preview(&app, loaded);
+    lay_out_stand_in(&app, &state);
+    press(&app, "z");
+    assert_eq!(view_of(&state).0, 3.0, "Z on the stand-in");
+    land_and_lay_out(&app, &state, (6000, 4000));
+    let st = state.borrow();
+    assert_eq!(st.develop.zoom, 3.0, "the level named");
+    assert!(!st.develop.zoom_free, "and named, not free");
+}
+
+/// A frame left while its view waits to be re-centered, as after a
+/// develop of a new size not laid out yet, still carries its zoom
+/// and place: the center is a point of the frame laid out last.
+#[test]
+fn with_the_zoom_kept_a_frame_left_before_its_new_size_is_laid_out_carries() {
+    let (app, state, _worker) = kept_at_one_to_one("keep-new-size");
+    state.borrow_mut().develop.image_size = (0, 0);
+    app.invoke_select(1);
+    land_and_lay_out(&app, &state, (6000, 4000));
+    near_view(view_of(&state), (1.0, (4500.0, 1000.0)), "the same spot");
+}
+
+/// Cull drawn developed opens each frame as Develop does: fitted
+/// with the switch off, at the zoom kept on the same spot with it on.
+#[test]
+fn cull_drawn_developed_keeps_the_zoom_as_develop_does() {
+    for keep in [false, true] {
+        let (app, state, _worker) = kept_at_one_to_one("keep-cull-developed");
+        app.set_keep_zoom(keep);
+        enter_developed(&mut state.borrow_mut(), &app);
+        app.invoke_select(1);
+        land_and_lay_out(&app, &state, (6000, 4000));
+        if keep {
+            near_view(view_of(&state), (1.0, (4500.0, 1000.0)), "kept");
+        } else {
+            assert_eq!(view_of(&state).0, 0.0, "fitted");
+        }
+    }
+}
+
+/// Cull's loupe on the camera's pictures: with the zoom kept between
+/// frames, a frame of another shape lands at the zoom on the same
+/// spot, and a frame come back to at its own place. With the switch
+/// off, the zoom stays and a frame of another size is centered, as it
+/// always was.
+#[test]
+fn in_cull_the_zoom_kept_lands_on_the_same_spot_and_a_frames_own() {
+    for keep in [true, false] {
+        let (app, state, _worker) = developed_window(4, Some("keep-cull"));
+        app.set_keep_zoom(keep);
+        let mut st = state.borrow_mut();
+        enter_cull(&mut st, &app, 1);
+        focus_frame(&mut st, 0, (6000, 4000), None);
+        focus_frame(&mut st, 1, (4000, 6000), None);
+        focus_frame(&mut st, 2, (6000, 4000), None);
+        lay_out_current(&mut st, &app, 0, false);
+        assert_eq!(st.develop.image_size, (6000, 4000));
+        st.develop.zoom = 1.0;
+        st.develop.center = (4500.0, 1000.0);
+        cull_select(&mut st, &app, 1);
+        lay_out_current(&mut st, &app, 1, false);
+        let view = (st.develop.zoom, st.develop.center);
+        if keep {
+            near_view(view, (1.0, (3000.0, 1500.0)), "the same spot");
+        } else {
+            near_view(view, (1.0, (2000.0, 3000.0)), "centered");
+            continue;
+        }
+        st.develop.center = (1000.0, 5000.0);
+        cull_select(&mut st, &app, 2);
+        lay_out_current(&mut st, &app, 2, false);
+        let view = (st.develop.zoom, st.develop.center);
+        near_view(view, (1.0, (1500.0, 3333.3)), "the place left");
+        cull_select(&mut st, &app, 0);
+        lay_out_current(&mut st, &app, 0, false);
+        let view = (st.develop.zoom, st.develop.center);
+        near_view(view, (1.0, (4500.0, 1000.0)), "frame 0's own");
+    }
+}
+
 /// The whole sensor's camera picture onto a crop, under each of the
 /// edit's four quarter turns, mirrored and not: the same place.
 #[test]

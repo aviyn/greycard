@@ -1034,6 +1034,8 @@ impl State {
                 laid: None,
                 zoom_back: None,
                 stood_view: None,
+                arriving: None,
+                places: HashMap::new(),
                 zoom_free: false,
                 renderer: None,
                 gpu: None,

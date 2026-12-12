@@ -127,6 +127,14 @@ pub(crate) struct Develop {
     /// develop, carried onto that develop's frame when it is first
     /// laid out (`viewport::frame_on_show`).
     pub(crate) stood_view: Option<StoodView>,
+    /// With the Settings switch to keep the zoom between frames, the
+    /// view the frame chosen arrives at, until its picture is first
+    /// laid out (`viewport::leaving`).
+    pub(crate) arriving: Option<Arriving>,
+    /// With the same switch, the place each frame was left zoomed at,
+    /// as fractions of its frame laid out, for a return to it this
+    /// session: never written anywhere.
+    pub(crate) places: HashMap<crate::versions::Key, (f32, f32)>,
     /// The zoom came from the wheel, a pinch, or the + and - keys, not
     /// a named level (a key, a click to 1:1, the zoom menu).
     pub(crate) zoom_free: bool,
@@ -570,6 +578,19 @@ pub(crate) struct ZoomBack {
     /// That zoom came from the wheel or a pinch (`Develop::zoom_free`).
     pub(crate) free: bool,
     pub(crate) center: (f32, f32),
+}
+
+/// The view a frame chosen arrives at with the zoom kept between
+/// frames: the zoom of the frame left, and the place, as fractions of
+/// the frame laid out, the frame's own from earlier this session or
+/// else the one left.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Arriving {
+    pub(crate) frame: crate::versions::Key,
+    pub(crate) zoom: f32,
+    /// That zoom came from the wheel or a pinch (`Develop::zoom_free`).
+    pub(crate) free: bool,
+    pub(crate) at: (f32, f32),
 }
 
 /// The view on a picture standing in for a develop

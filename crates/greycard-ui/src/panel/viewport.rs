@@ -202,7 +202,9 @@ pub(crate) struct OnShow {
 /// view carries its point across a change of geometry
 /// ([`carried_center`]), and a develop that replaces a picture standing
 /// in for it takes on the zoom chosen there (`cull::stood_view`) about
-/// the same place in the picture.
+/// the same place in the picture. With the zoom kept between frames, a
+/// frame's develop that no stand-in went before takes the view carried
+/// from the frame left ([`leaving`]).
 ///
 /// The picture is this frame's develop once it has landed, and until
 /// then the one still on the GPU, which `edit` is the held one for. A
@@ -262,12 +264,16 @@ pub(crate) fn frame_on_show(
     let carried = before
         .filter(|_| st.develop.zoom > 0.0 && st.develop.image_size != (0, 0))
         .and_then(|before| carried_center(&before, &laid, st.develop.center));
+    // The view carried from the frame left, with the zoom kept between
+    // frames: on this frame's own develop, where no stand-in took it
+    // (a stand-in laid out takes it first, `cull::lay_out_current`).
+    let arrived = take_arriving(st, &laid.of, frame.size);
     if let Some(stood) = stood {
         let (zoom, center) = stood_onto(&stood, &edit.geometry, (sw, sh), &frame, camera);
         st.develop.image_size = size;
         st.develop.zoom = zoom;
         st.develop.center = center;
-    } else if let Some(center) = carried {
+    } else if let Some(center) = arrived.or(carried) {
         st.develop.image_size = size;
         st.develop.center = center;
     } else if size != st.develop.image_size {
@@ -329,6 +335,123 @@ pub(crate) fn carried_center(
             y.clamp(0.0, now.frame.size.1),
         )
     })
+}
+
+/// The frame `to` about to be chosen, with the Settings switch to keep
+/// the zoom between frames: the view on the frame left, while zoomed,
+/// is noted as that frame's own place (`Develop::places`) and carried
+/// to `to` (`Develop::arriving`), at `to`'s own place if it has one.
+/// Nothing at a fit, in a compare of two or four, or with the switch
+/// off, where a frame opens as it always has: fitted in Develop, and
+/// in Cull's loupe at the zoom and center it had.
+pub(crate) fn leaving(st: &mut State, app: &App, to: usize) {
+    if Some(to) == st.current {
+        return;
+    }
+    let comparing = st.culling.cull.as_ref().is_some_and(|c| c.compare > 1);
+    let left = if app.get_keep_zoom() && !comparing {
+        view_left(st)
+    } else {
+        None
+    };
+    st.develop.arriving = left.and_then(|(zoom, free, at)| {
+        let frame = st.key_of(to)?;
+        let at = st.develop.places.get(&frame).copied().unwrap_or(at);
+        Some(owners::Arriving {
+            frame,
+            zoom,
+            free,
+            at,
+        })
+    });
+}
+
+/// The zoom on the open frame, whether it was free, and the place as
+/// fractions of the frame laid out, noted as the frame's own; none at
+/// a fit. A frame chosen and left before its picture was laid out
+/// passes on the view carried to it, noting nothing: the picture on
+/// screen is still the one before's.
+fn view_left(st: &mut State) -> Option<(f32, bool, (f32, f32))> {
+    let from = st.current?;
+    let key = st.key_of(from)?;
+    if st.develop.zoom <= 0.0 {
+        return None;
+    }
+    // The loupe's picture in Cull, or standing in for a develop, is
+    // laid out by the loupe (`cull::lay_out_current`); a develop by
+    // the render (`frame_on_show`).
+    let loupe = st.culling.cull.is_some() || crate::panel::cull::standing_in(st) == Some(from);
+    let laid = if loupe {
+        st.culling.laid.as_ref()
+    } else {
+        st.develop.laid.as_ref()
+    }
+    .filter(|l| is_frame(&l.of, &key));
+    // A size of none waits to re-center the next layout, as after a
+    // develop of a new size not laid out yet: the center is still a
+    // point of the frame laid out last.
+    let size = match st.develop.image_size {
+        (iw, ih) if iw > 0 && ih > 0 => Some((iw as f32, ih as f32)),
+        _ => laid.map(|l| l.frame.size),
+    };
+    if let (Some(_), Some((iw, ih))) = (laid, size)
+        && iw > 0.0
+        && ih > 0.0
+    {
+        let (cx, cy) = st.develop.center;
+        let at = ((cx / iw).clamp(0.0, 1.0), (cy / ih).clamp(0.0, 1.0));
+        st.develop.places.insert(key, at);
+        return Some((st.develop.zoom, st.develop.zoom_free, at));
+    }
+    st.develop
+        .arriving
+        .as_ref()
+        .filter(|a| a.frame == key)
+        .map(|a| (a.zoom, a.free, a.at))
+}
+
+/// Whether a frame laid out (`Laid::of`) is the frame `key` names.
+fn is_frame(
+    of: &Option<(PathBuf, Option<std::sync::Arc<str>>)>,
+    key: &crate::versions::Key,
+) -> bool {
+    of.as_ref()
+        .is_some_and(|(path, version)| *path == key.path && *version == key.version)
+}
+
+/// The view carried to `cell` (`leaving`), while it is the frame it
+/// was carried to.
+pub(crate) fn arriving_for(st: &State, cell: usize) -> Option<&owners::Arriving> {
+    let key = st.key_of(cell)?;
+    st.develop.arriving.as_ref().filter(|a| a.frame == key)
+}
+
+/// The view carried to the open frame, taken as its picture `of` is
+/// first laid out at `size`: the zoom goes in, and the place comes back
+/// as a point of the frame. None for another frame's picture, a
+/// picture held from the frame before or standing in for it, which
+/// leaves the view waiting for the frame's own.
+pub(crate) fn take_arriving(
+    st: &mut State,
+    of: &Option<(PathBuf, Option<std::sync::Arc<str>>)>,
+    size: (f32, f32),
+) -> Option<(f32, f32)> {
+    let open = st.current.and_then(|c| st.key_of(c))?;
+    let arriving = st.develop.arriving.as_ref()?;
+    if arriving.frame != open || !is_frame(of, &arriving.frame) {
+        return None;
+    }
+    let arriving = st.develop.arriving.take()?;
+    st.develop.zoom = arriving.zoom;
+    st.develop.zoom_free = arriving.free;
+    Some((arriving.at.0 * size.0, arriving.at.1 * size.1))
+}
+
+/// The view moved by hand (a zoom, a fit, a pan) on the frame chosen:
+/// the view carried to it from the frame left gives way, so its
+/// picture landing later keeps what was chosen.
+pub(crate) fn view_taken(st: &mut State) {
+    st.develop.arriving = None;
 }
 
 /// A point of a source `w` by `h` on the same source turned `quarters`
@@ -2363,6 +2486,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             st.develop.zoom = new;
             st.develop.zoom_free = true;
             st.develop.zoom_back = None;
+            view_taken(&mut st);
             crop_follows_view(&st, &app);
             app.window().request_redraw();
         });
@@ -2379,6 +2503,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             };
             let mut st = state.borrow_mut();
             st.develop.zoom_back = None;
+            view_taken(&mut st);
             if level <= 0.0 {
                 st.develop.zoom = 0.0;
                 let (iw, ih) = st.develop.image_size;
@@ -2495,6 +2620,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         st.develop.zoom = back.zoom;
                         st.develop.zoom_free = back.free;
                         st.develop.center = back.center;
+                        view_taken(&mut st);
                         crop_follows_view(&st, &app);
                         app.window().request_redraw();
                     }
@@ -2552,6 +2678,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         st.develop.zoom = level;
                         st.develop.zoom_free = false;
                         st.develop.center = center;
+                        view_taken(&mut st);
                         crop_follows_view(&st, &app);
                         app.window().request_redraw();
                         return;
@@ -2617,6 +2744,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 }
             };
             st.develop.center = (place(fx, fw, shown_w), place(fy, fh, shown_h));
+            view_taken(&mut st);
             crop_follows_view(&st, &app);
             app.window().request_redraw();
         });
@@ -2652,6 +2780,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let zoom = effective_zoom(&st, vw, vh);
             st.develop.center.0 -= dx * scale / zoom;
             st.develop.center.1 -= dy * scale / zoom;
+            view_taken(&mut st);
             crop_follows_view(&st, &app);
             app.window().request_redraw();
         });
@@ -2683,6 +2812,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             );
             if center != st.develop.center {
                 st.develop.center = center;
+                view_taken(&mut st);
                 crop_follows_view(&st, &app);
                 app.window().request_redraw();
             }
@@ -2698,6 +2828,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             st.develop.zoom = 0.0;
             let (iw, ih) = st.develop.image_size;
             st.develop.center = (iw as f32 / 2.0, ih as f32 / 2.0);
+            view_taken(&mut st);
             crop_follows_view(&st, &app);
             app.window().request_redraw();
         });
