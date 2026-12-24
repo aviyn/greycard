@@ -5965,8 +5965,57 @@ fn the_shot_lines_follow_the_focus_in_culling() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// How the camera was set, in words: only what the file says, a
+/// compensation only where one was set, a white balance by its light
+/// where one was named, and a flash only fired.
+#[test]
+fn how_the_camera_was_set_is_said_in_words() {
+    use greycard_core::raw::Taking;
+    let xt5 = Taking {
+        bias: Some(-4.0 / 3.0),
+        program: Some(3),
+        metering: Some(5),
+        flash: Some(0),
+        white_balance: Some(1),
+        light_source: Some(1),
+    };
+    assert_eq!(
+        taking_words(&xt5),
+        "Aperture priority \u{b7} Pattern metering \u{b7} -1.3 EV \u{b7} Daylight white balance"
+    );
+    let flash = Taking {
+        bias: Some(0.0),
+        program: Some(1),
+        flash: Some(9),
+        white_balance: Some(1),
+        light_source: Some(0),
+        ..Default::default()
+    };
+    assert_eq!(
+        taking_words(&flash),
+        "Manual exposure \u{b7} Manual white balance \u{b7} Flash fired"
+    );
+    let auto = Taking {
+        program: Some(77),
+        white_balance: Some(0),
+        light_source: Some(1),
+        ..Default::default()
+    };
+    assert_eq!(taking_words(&auto), "Auto white balance");
+    let scene = Taking {
+        program: Some(8),
+        metering: Some(2),
+        ..Default::default()
+    };
+    assert_eq!(
+        taking_words(&scene),
+        "Landscape mode \u{b7} Center-weighted metering"
+    );
+    assert_eq!(taking_words(&Taking::default()), "");
+}
+
 /// The camera's style under the camera is the index's, without the
-/// maker: in Develop, and following the focus in culling. A frame the
+/// maker, and the settings on top of it: in Develop, and following the focus in culling. A frame the
 /// index has no style for shows none, not the last one's, and a style
 /// the pass reads later fills in.
 #[test]
@@ -5982,16 +6031,22 @@ fn the_camera_style_follows_the_frame() {
     let mut writer = greycard_library::Library::open(&db).unwrap();
     writer.index_folder(&dir, &mut |_| {}).unwrap();
     drop(writer);
-    let style = |name: &str, maker: &str, style: &str| {
+    let style = |name: &str, maker: &str, style: &str, settings: &str| {
         rusqlite::Connection::open(&db)
             .unwrap()
             .execute(
-                "UPDATE files SET maker = ?2, style = ?3 WHERE name = ?1",
-                [name, maker, style],
+                "UPDATE files SET maker = ?2, style = ?3, style_settings = NULLIF(?4, ''),
+                     program = 3, metering = 3 WHERE name = ?1",
+                [name, maker, style, settings],
             )
             .unwrap();
     };
-    style("a.tif", "Fujifilm", "Fujifilm Classic Chrome");
+    style(
+        "a.tif",
+        "Fujifilm",
+        "Fujifilm Classic Chrome",
+        "DR400, Color +2",
+    );
     let app = window(files.len());
     let (state, _worker) = state_for(&app, files);
     state.borrow_mut().views.index_reader =
@@ -6001,12 +6056,24 @@ fn the_camera_style_follows_the_frame() {
     assert!(state.borrow().culling.cull.is_none());
     show_style(&state.borrow(), &app);
     assert_eq!(app.get_shot_style(), "Classic Chrome", "in Develop");
+    assert_eq!(app.get_shot_settings(), "DR400, Color\u{a0}+2");
+    assert_eq!(
+        app.get_shot_taking(),
+        "Aperture priority \u{b7} Spot metering"
+    );
 
     enter_cull(&mut state.borrow_mut(), &app, 1);
     assert_eq!(app.get_shot_style(), "Classic Chrome", "in culling");
+    assert_eq!(app.get_shot_settings(), "DR400, Color\u{a0}+2");
+    assert_eq!(
+        app.get_shot_taking(),
+        "Aperture priority \u{b7} Spot metering"
+    );
     cull_select(&mut state.borrow_mut(), &app, 1);
     assert_eq!(app.get_shot_style(), "", "none read for this one");
-    style("b.tif", "Sony", "Sony Standard");
+    assert_eq!(app.get_shot_settings(), "");
+    assert_eq!(app.get_shot_taking(), "");
+    style("b.tif", "Sony", "Sony Standard", "");
     show_style(&state.borrow(), &app);
     assert_eq!(app.get_shot_style(), "Standard");
     state.borrow_mut().views.index_reader = None;

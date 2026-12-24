@@ -2183,6 +2183,16 @@ fn focus_point_of(source: &RawSource, area: (usize, usize)) -> Option<crate::raw
     }
 }
 
+/// The exposure compensation the file records, in stops; none for a
+/// ratio over zero or one no camera offers.
+fn bias_of(exif: &::rawler::exif::Exif) -> Option<f64> {
+    exif.exposure_bias
+        .as_ref()
+        .filter(|r| r.d != 0)
+        .map(|r| f64::from(r.n) / f64::from(r.d))
+        .filter(|v| v.abs() <= 10.0)
+}
+
 /// What the frame was shot at, from the metadata: the EXIF tags, and
 /// rawler's own lens table for a lens name when the tag is empty.
 pub(crate) fn shot_of(metadata: &RawMetadata) -> Shot {
@@ -8479,6 +8489,8 @@ pub struct Probe {
     /// Seconds.
     pub exposure_time: Option<f64>,
     pub fnumber: Option<f64>,
+    /// How the camera was set to take it, beyond the exposure.
+    pub taking: crate::raw::Taking,
     /// When the frame was taken, as the file spells it:
     /// `DateTimeOriginal`, or `CreateDate` when only that is there,
     /// in EXIF's `YYYY:MM:DD HH:MM:SS`. Not parsed here; a consumer
@@ -8558,6 +8570,14 @@ impl Probe {
             iso: shot.iso,
             exposure_time: rational(&exif.exposure_time),
             fnumber: rational(&exif.fnumber),
+            taking: crate::raw::Taking {
+                bias: bias_of(exif),
+                program: exif.exposure_program,
+                metering: exif.metering_mode,
+                flash: exif.flash,
+                white_balance: exif.white_balance,
+                light_source: exif.light_source,
+            },
             taken,
             milliseconds,
             orientation: exif

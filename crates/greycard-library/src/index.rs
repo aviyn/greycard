@@ -3656,9 +3656,10 @@ fn write_looked(
                          make, model, camera, lens, iso, focal, aperture, shutter, taken, \
                          maker, style, style_fixed, peripheral, style_read, mosaic, \
                          camera_frame, lift, own_render, exif_unread, style_recipe, bracket, shot, \
-                         gps_lat, gps_lon, gps_alt) \
+                         gps_lat, gps_lon, gps_alt, style_settings, exposure_bias, program, \
+                         metering, flash, white_balance, light_source) \
                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, \
-                         ?, ?, ?, ?, ?, ?)",
+                         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     )?
                     .execute(params![
                         key,
@@ -3692,6 +3693,13 @@ fn write_looked(
                         crate::gps_columns(exif.gps).0,
                         crate::gps_columns(exif.gps).1,
                         crate::gps_columns(exif.gps).2,
+                        exif.style.settings,
+                        exif.taking.bias,
+                        exif.taking.program,
+                        exif.taking.metering,
+                        exif.taking.flash,
+                        exif.taking.white_balance,
+                        exif.taking.light_source,
                     ])?;
                     let id = tx.last_insert_rowid();
                     write_meta(tx, id, seen)?;
@@ -3782,7 +3790,9 @@ fn update_file(
          taken = ?, maker = ?, style = ?, style_fixed = ?, peripheral = ?, style_read = 1, \
          style_failed = NULL, camera_frame = ?, style_recipe = ?, mosaic = ?, lift = ?, \
          own_render = ?, focus = NULL, missing_since = NULL, bracket = ?, shot = ?, \
-         gps_lat = ?, gps_lon = ?, gps_alt = ?, \
+         gps_lat = ?, gps_lon = ?, gps_alt = ?, style_settings = ?, \
+         exposure_bias = ?, program = ?, metering = ?, flash = ?, \
+         white_balance = ?, light_source = ?, \
          whole_hash = NULL, exif_unread = NULL WHERE id = ?",
     )?
     .execute(params![
@@ -3812,6 +3822,13 @@ fn update_file(
         crate::gps_columns(exif.gps).0,
         crate::gps_columns(exif.gps).1,
         crate::gps_columns(exif.gps).2,
+        exif.style.settings,
+        exif.taking.bias,
+        exif.taking.program,
+        exif.taking.metering,
+        exif.taking.flash,
+        exif.taking.white_balance,
+        exif.taking.light_source,
         id
     ])?;
     Ok(())
@@ -3845,7 +3862,10 @@ fn write_exif(tx: &Transaction<'_>, id: i64, exif: &Exif) -> Result<()> {
          aperture = ?, shutter = ?, taken = ?, maker = ?, style = ?, style_fixed = ?, \
          peripheral = ?, style_read = 1, style_failed = NULL, camera_frame = ?, \
          style_recipe = ?, mosaic = ?, lift = ?, own_render = ?, bracket = ?, shot = ?, \
-         gps_lat = ?, gps_lon = ?, gps_alt = ?, exif_unread = NULL WHERE id = ?",
+         gps_lat = ?, gps_lon = ?, gps_alt = ?, style_settings = ?, \
+         exposure_bias = ?, program = ?, metering = ?, flash = ?, \
+         white_balance = ?, light_source = ?, \
+         exif_unread = NULL WHERE id = ?",
     )?
     .execute(params![
         exif.make,
@@ -3871,6 +3891,13 @@ fn write_exif(tx: &Transaction<'_>, id: i64, exif: &Exif) -> Result<()> {
         crate::gps_columns(exif.gps).0,
         crate::gps_columns(exif.gps).1,
         crate::gps_columns(exif.gps).2,
+        exif.style.settings,
+        exif.taking.bias,
+        exif.taking.program,
+        exif.taking.metering,
+        exif.taking.flash,
+        exif.taking.white_balance,
+        exif.taking.light_source,
         id
     ])?;
     Ok(())
@@ -3889,8 +3916,8 @@ fn write_style(tx: &Transaction<'_>, id: i64, style: &StyleTags) -> Result<bool>
     let reframed = camera_frame_now(tx, id)? != style.camera_frame_text();
     tx.prepare_cached(
         "UPDATE files SET maker = ?, style = ?, style_fixed = ?, peripheral = ?, \
-         camera_frame = ?, style_recipe = ?, bracket = ?, shot = ?, style_read = 1, \
-         style_failed = NULL WHERE id = ?",
+         camera_frame = ?, style_recipe = ?, bracket = ?, shot = ?, style_settings = ?, \
+         style_read = 1, style_failed = NULL WHERE id = ?",
     )?
     .execute(params![
         style.maker,
@@ -3901,6 +3928,7 @@ fn write_style(tx: &Transaction<'_>, id: i64, style: &StyleTags) -> Result<bool>
         style.recipe,
         style.sequence_columns().0,
         style.sequence_columns().1,
+        style.settings,
         id
     ])?;
     Ok(reframed)
@@ -9227,6 +9255,13 @@ pub(crate) mod tests {
                      ALTER TABLE files DROP COLUMN sidecar_size; ALTER TABLE files DROP COLUMN sidecar_unsure; \
                      ALTER TABLE files DROP COLUMN edit_marks; \
                      ALTER TABLE versions DROP COLUMN edit_marks; \
+                     ALTER TABLE files DROP COLUMN style_settings; \
+                     ALTER TABLE files DROP COLUMN exposure_bias; \
+                     ALTER TABLE files DROP COLUMN program; \
+                     ALTER TABLE files DROP COLUMN metering; \
+                     ALTER TABLE files DROP COLUMN flash; \
+                     ALTER TABLE files DROP COLUMN white_balance; \
+                     ALTER TABLE files DROP COLUMN light_source; \
                      PRAGMA user_version = 21;",
                 )
                 .unwrap();
@@ -9690,6 +9725,78 @@ pub(crate) mod tests {
                 ("c.DNG".to_string(), None, 1, None),
             ]
         );
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A schema 40 library's rows have their EXIF read again, once, for
+    /// how the camera was set, and a RAF's maker note with it for what was
+    /// set on top of its simulation.
+    #[test]
+    fn a_schema_40_library_learns_how_the_camera_was_set() {
+        use greycard_core::raw::Taking;
+        use greycard_core::testing::raf::raf_head;
+        let dir = scratch("migrate-40-taking");
+        let db = dir.join("library.sqlite");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        crate::fixture::write_frame(&shoot_dir.join("plain.tif"), &crate::fixture::R5, 1);
+        crate::fixture::write_frame_set(&shoot_dir.join("set.tif"), &crate::fixture::R6, 2);
+        std::fs::write(
+            shoot_dir.join("dr400.RAF"),
+            raf_head(Some(1), Some(400), None),
+        )
+        .unwrap();
+        let settings = |lib: &Library| {
+            let raf = lib.by_path(&shoot_dir.join("dr400.RAF")).unwrap().unwrap();
+            raf.exif.style.settings
+        };
+        let said = |lib: &Library, name: &str| {
+            let exif = lib.by_path(&shoot_dir.join(name)).unwrap().unwrap().exif;
+            exif.taking
+        };
+        let set = Taking {
+            bias: Some(-0.67),
+            program: Some(3),
+            metering: Some(5),
+            flash: Some(16),
+            white_balance: Some(1),
+            light_source: Some(1),
+        };
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+            assert_eq!(said(&lib, "set.tif"), set, "a new row");
+            lib.conn
+                .execute_batch(&format!(
+                    "ALTER TABLE files DROP COLUMN style_settings; \
+                     ALTER TABLE files DROP COLUMN exposure_bias; \
+                     ALTER TABLE files DROP COLUMN program; \
+                     ALTER TABLE files DROP COLUMN metering; \
+                     ALTER TABLE files DROP COLUMN flash; \
+                     ALTER TABLE files DROP COLUMN white_balance; \
+                     ALTER TABLE files DROP COLUMN light_source; \
+                     PRAGMA user_version = {};",
+                    crate::TAKING_FROM
+                ))
+                .unwrap();
+        }
+        let mut lib = Library::open(&db).unwrap();
+        assert_eq!(said(&lib, "set.tif"), Taking::default());
+        assert_eq!(settings(&lib), None);
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(said(&lib, "set.tif"), set, "read again");
+        assert_eq!(settings(&lib).as_deref(), Some("DR400"));
+        assert_eq!(said(&lib, "plain.tif"), Taking::default());
+        let unread: i64 = lib
+            .conn
+            .query_row(
+                "SELECT count(*) FROM files WHERE exif_unread IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(unread, 0, "once");
         drop(lib);
         greycard_core::testing::remove_dir_retry(&dir);
     }
