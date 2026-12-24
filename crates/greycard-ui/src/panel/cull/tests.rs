@@ -5966,7 +5966,7 @@ fn the_shot_lines_follow_the_focus_in_culling() {
 }
 
 /// The camera's style under the camera is the index's, without the
-/// maker: in Develop, and following the focus in culling. A frame the
+/// maker, and the settings on top of it: in Develop, and following the focus in culling. A frame the
 /// index has no style for shows none, not the last one's, and a style
 /// the pass reads later fills in.
 #[test]
@@ -5982,16 +5982,22 @@ fn the_camera_style_follows_the_frame() {
     let mut writer = greycard_library::Library::open(&db).unwrap();
     writer.index_folder(&dir, &mut |_| {}).unwrap();
     drop(writer);
-    let style = |name: &str, maker: &str, style: &str| {
+    let style = |name: &str, maker: &str, style: &str, settings: &str| {
         rusqlite::Connection::open(&db)
             .unwrap()
             .execute(
-                "UPDATE files SET maker = ?2, style = ?3 WHERE name = ?1",
-                [name, maker, style],
+                "UPDATE files SET maker = ?2, style = ?3, style_settings = NULLIF(?4, '')
+                     WHERE name = ?1",
+                [name, maker, style, settings],
             )
             .unwrap();
     };
-    style("a.tif", "Fujifilm", "Fujifilm Classic Chrome");
+    style(
+        "a.tif",
+        "Fujifilm",
+        "Fujifilm Classic Chrome",
+        "DR400, Color +2",
+    );
     let app = window(files.len());
     let (state, _worker) = state_for(&app, files);
     state.borrow_mut().views.index_reader =
@@ -6001,12 +6007,15 @@ fn the_camera_style_follows_the_frame() {
     assert!(state.borrow().culling.cull.is_none());
     show_style(&state.borrow(), &app);
     assert_eq!(app.get_shot_style(), "Classic Chrome", "in Develop");
+    assert_eq!(app.get_shot_settings(), "DR400, Color\u{a0}+2");
 
     enter_cull(&mut state.borrow_mut(), &app, 1);
     assert_eq!(app.get_shot_style(), "Classic Chrome", "in culling");
+    assert_eq!(app.get_shot_settings(), "DR400, Color\u{a0}+2");
     cull_select(&mut state.borrow_mut(), &app, 1);
     assert_eq!(app.get_shot_style(), "", "none read for this one");
-    style("b.tif", "Sony", "Sony Standard");
+    assert_eq!(app.get_shot_settings(), "");
+    style("b.tif", "Sony", "Sony Standard", "");
     show_style(&state.borrow(), &app);
     assert_eq!(app.get_shot_style(), "Standard");
     state.borrow_mut().views.index_reader = None;

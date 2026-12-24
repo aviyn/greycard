@@ -975,15 +975,26 @@ pub(crate) fn control_over_frame(st: &mut State, app: &App) -> Option<Edit> {
     }
 }
 
-/// What the library index knows of how `file` was shot: the summary in
-/// the words the edit panel uses, and the camera's style by its bare
-/// name. Culling develops nothing, so the file is not
+/// How a frame was shot, as the index has it: Info's lines but the size
+/// and the time.
+#[derive(Default)]
+struct IndexedShot {
+    /// The camera and the exposure, in the words the edit panel uses.
+    summary: ShotSummary,
+    /// The camera's style by its bare name.
+    style: String,
+    /// What was set on top of the style.
+    settings: String,
+}
+
+/// What the library index knows of how `file` was shot. Culling develops
+/// nothing, so the file is not
 /// opened for it; the row is read by the id the window already holds,
 /// so the disk is not asked either. A frame the index has not reached,
 /// or one under a root that is offline, reads empty. None when the
 /// index could not be asked just now (busy, or no reader yet), which
 /// is not an answer.
-fn indexed_shot(st: &State, file: usize) -> Option<(ShotSummary, String)> {
+fn indexed_shot(st: &State, file: usize) -> Option<IndexedShot> {
     let path = st.files.get(file)?;
     if st.views.library.offline.iter().any(|r| path.starts_with(r)) {
         return Some(Default::default());
@@ -993,13 +1004,21 @@ fn indexed_shot(st: &State, file: usize) -> Option<(ShotSummary, String)> {
         return Some(Default::default());
     };
     match reader.by_id(id) {
-        Ok(Some(entry)) => Some((
-            entry
+        Ok(Some(entry)) => Some(IndexedShot {
+            summary: entry
                 .exif
                 .shot()
                 .summary(&entry.exif.make, &entry.exif.model),
-            entry.exif.style.style_name().unwrap_or_default().into(),
-        )),
+            style: entry.exif.style.style_name().unwrap_or_default().into(),
+            // A setting is kept whole where the line wraps.
+            settings: entry
+                .exif
+                .style
+                .settings
+                .unwrap_or_default()
+                .replace(' ', "\u{a0}")
+                .replace(",\u{a0}", ", "),
+        }),
         Ok(None) => Some(Default::default()),
         Err(_) => None,
     }
@@ -1007,18 +1026,19 @@ fn indexed_shot(st: &State, file: usize) -> Option<(ShotSummary, String)> {
 
 /// [`indexed_shot`]'s summary alone.
 pub(crate) fn shot_text(st: &State, file: usize) -> Option<ShotSummary> {
-    indexed_shot(st, file).map(|(shot, _)| shot)
+    indexed_shot(st, file).map(|shot| shot.summary)
 }
 
-/// Info's line on the camera's style for the frame on screen, in
-/// Develop as in culling: the file's open does not read it, so it is
-/// the index's to say. The line already up stays when the index could
-/// not be asked.
+/// Info's lines on the camera's style and the settings on top of it for
+/// the frame on screen, in Develop as in culling: the file's open does
+/// not read them, so they are the index's to say. The lines already up
+/// stay when the index could not be asked.
 pub(crate) fn show_style(st: &State, app: &App) {
     if let Some(file) = st.current.and_then(|c| st.file_at(c))
-        && let Some((_, style)) = indexed_shot(st, file)
+        && let Some(shot) = indexed_shot(st, file)
     {
-        app.set_shot_style(style.into());
+        app.set_shot_style(shot.style.into());
+        app.set_shot_settings(shot.settings.into());
     }
 }
 
@@ -1067,10 +1087,11 @@ pub(crate) fn cull_select(st: &mut State, app: &App, cell: usize) {
     crate::panel::viewport::settle_source_size(st);
     app.set_selected(row as i32);
     crate::panel::browser::show_file_name(st, app, Some(st.path_of(cell)));
-    let (shot, style) = indexed_shot(st, st.file_of(cell)).unwrap_or_default();
-    app.set_shot_camera(shot.camera.as_str().into());
-    app.set_shot_style(style.into());
-    app.set_shot_exposure(shot.exposure.as_str().into());
+    let shot = indexed_shot(st, st.file_of(cell)).unwrap_or_default();
+    app.set_shot_camera(shot.summary.camera.into());
+    app.set_shot_style(shot.style.into());
+    app.set_shot_settings(shot.settings.into());
+    app.set_shot_exposure(shot.summary.exposure.into());
     app.set_shot_size("".into());
     crate::panel::time_shift::show_shot_time(st, app);
     show_history(st, app);

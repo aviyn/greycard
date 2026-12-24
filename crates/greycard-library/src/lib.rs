@@ -125,7 +125,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = RW2_GPS_FROM + 1;
+pub const SCHEMA_VERSION: i32 = STYLE_SETTINGS_FROM + 1;
 
 /// The version the step that reads keywords again for their paths
 /// steps from: the one number to change when the step is renumbered.
@@ -142,8 +142,15 @@ pub(crate) const EDIT_MARKS_FROM: i32 = 38;
 
 /// The version the step that reads a Panasonic RW2's EXIF again for
 /// its GPS steps from: the one number to change when the step is
-/// renumbered, [`SCHEMA_VERSION`] following it.
+/// renumbered.
 pub(crate) const RW2_GPS_FROM: i32 = 39;
+
+/// The version the step that adds `style_settings` steps from: the one
+/// number to change when the step is renumbered, [`SCHEMA_VERSION`]
+/// following it. The column holds what a Fujifilm frame had set on top
+/// of its film simulation (`CameraStyle::settings`), NULL for none and
+/// for other makers.
+pub(crate) const STYLE_SETTINGS_FROM: i32 = 40;
 
 /// The step from [`KEYWORD_PATHS_FROM`]. Embedded words are read again
 /// only where they named keywords: a packet that holds paths and no
@@ -607,6 +614,9 @@ const MIGRATIONS: &[(i32, &str)] = &[
         "UPDATE files SET exif_unread = 1 WHERE make LIKE 'Panasonic%'
              AND lower(name) LIKE '%.rw2' AND gps_lat IS NULL;",
     ),
+    // `style_settings` comes in NULL (`COLUMNS_ADDED`); where it is
+    // added, every RAF's maker note is read again once (`WHEN_ADDED`).
+    (STYLE_SETTINGS_FROM, ""),
 ];
 
 /// The statements a step runs only where it added its columns
@@ -624,6 +634,10 @@ const WHEN_ADDED: &[(i32, &str)] = &[
         EDIT_MARKS_FROM,
         "UPDATE files SET sidecar_hash = NULL WHERE sidecar IS NOT NULL
              AND (edited <> 0 OR id IN (SELECT file FROM versions));",
+    ),
+    (
+        STYLE_SETTINGS_FROM,
+        "UPDATE files SET style_read = 0 WHERE lower(name) LIKE '%.raf';",
     ),
 ];
 
@@ -661,6 +675,7 @@ const COLUMNS_ADDED: &[(i32, &str, &str, &str)] = &[
         "edit_marks",
         "INTEGER NOT NULL DEFAULT 0",
     ),
+    (STYLE_SETTINGS_FROM, "files", "style_settings", "TEXT"),
 ];
 
 /// Add any columns in [`COLUMNS_ADDED`] for migration `from` that are missing from their table,
@@ -872,7 +887,8 @@ CREATE TABLE IF NOT EXISTS files (
     made_from     TEXT,
     sidecar_size  INTEGER,
     sidecar_unsure INTEGER,
-    edit_marks    INTEGER NOT NULL DEFAULT 0
+    edit_marks    INTEGER NOT NULL DEFAULT 0,
+    style_settings TEXT
 );
 CREATE INDEX IF NOT EXISTS files_folder ON files(folder);
 CREATE INDEX IF NOT EXISTS files_hash ON files(hash);
@@ -969,7 +985,7 @@ const COLUMNS: &str = "files.id, files.path, files.size, files.mtime, files.hash
     files.maker, files.style, files.style_fixed, files.peripheral, files.edited, \
     files.turns, files.exported, files.mosaic, files.taken_at, files.shift, files.focus, \
     files.camera_frame, files.lift, files.own_render, files.style_recipe, files.bracket, \
-    files.shot, files.gps_lat, files.gps_lon, files.gps_alt";
+    files.shot, files.gps_lat, files.gps_lon, files.gps_alt, files.style_settings";
 
 /// The columns [`RowMeta`] is read from, in the order `row_meta`
 /// reads them, after the path.
@@ -1245,6 +1261,9 @@ pub struct StyleTags {
     /// DR100 (`CameraStyle::recipe`), `None` for neutral frames,
     /// DR > 100%, D-Range Priority, and other makers.
     pub recipe: Option<String>,
+    /// What was set on top of the style, in words to show
+    /// (`CameraStyle::settings`).
+    pub settings: Option<String>,
     /// The frame's place in a sequence the camera shot, a bracket's
     /// shot: read from the maker note with the style.
     pub sequence: Option<greycard_core::decode::Sequence>,
@@ -1264,6 +1283,7 @@ impl StyleTags {
             peripheral: style.peripheral_correction,
             camera_frame,
             recipe: style.recipe.clone(),
+            settings: style.settings.clone(),
             sequence,
         }
     }
@@ -3752,6 +3772,7 @@ fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
                 peripheral: row.get::<_, Option<i64>>(24)?.map(|v| v != 0),
                 camera_frame: camera_frame_of_column(row.get(32)?),
                 recipe: row.get(35)?,
+                settings: row.get(41)?,
                 sequence: sequence_of_columns(row.get(36)?, row.get(37)?),
             },
             mosaic: row

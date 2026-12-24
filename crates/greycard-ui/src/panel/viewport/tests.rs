@@ -281,6 +281,12 @@ fn the_info_card_shows_the_cameras_style_where_there_is_one() {
             crate::testing::label_of(&app, "PhotoCard::style-text"),
             "Classic Chrome"
         );
+        let settings = || crate::testing::count_id(&app, "PhotoCard::settings-text");
+        assert_eq!(settings(), 0, "{tab}: nothing set, no line");
+        app.set_shot_settings("DR400, Color +2".into());
+        crate::testing::settle(&app);
+        assert_eq!(settings(), 1, "{tab}");
+        app.set_shot_settings("".into());
     }
 }
 

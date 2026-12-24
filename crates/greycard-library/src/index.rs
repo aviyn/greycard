@@ -3536,9 +3536,9 @@ fn write_looked(
                          make, model, camera, lens, iso, focal, aperture, shutter, taken, \
                          maker, style, style_fixed, peripheral, style_read, mosaic, \
                          camera_frame, lift, own_render, exif_unread, style_recipe, bracket, shot, \
-                         gps_lat, gps_lon, gps_alt) \
+                         gps_lat, gps_lon, gps_alt, style_settings) \
                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, \
-                         ?, ?, ?, ?, ?, ?)",
+                         ?, ?, ?, ?, ?, ?, ?)",
                     )?
                     .execute(params![
                         key,
@@ -3572,6 +3572,7 @@ fn write_looked(
                         crate::gps_columns(exif.gps).0,
                         crate::gps_columns(exif.gps).1,
                         crate::gps_columns(exif.gps).2,
+                        exif.style.settings,
                     ])?;
                     let id = tx.last_insert_rowid();
                     write_meta(tx, id, seen)?;
@@ -3662,7 +3663,7 @@ fn update_file(
          taken = ?, maker = ?, style = ?, style_fixed = ?, peripheral = ?, style_read = 1, \
          style_failed = NULL, camera_frame = ?, style_recipe = ?, mosaic = ?, lift = ?, \
          own_render = ?, focus = NULL, missing_since = NULL, bracket = ?, shot = ?, \
-         gps_lat = ?, gps_lon = ?, gps_alt = ?, \
+         gps_lat = ?, gps_lon = ?, gps_alt = ?, style_settings = ?, \
          whole_hash = NULL, exif_unread = NULL WHERE id = ?",
     )?
     .execute(params![
@@ -3692,6 +3693,7 @@ fn update_file(
         crate::gps_columns(exif.gps).0,
         crate::gps_columns(exif.gps).1,
         crate::gps_columns(exif.gps).2,
+        exif.style.settings,
         id
     ])?;
     Ok(())
@@ -3725,7 +3727,8 @@ fn write_exif(tx: &Transaction<'_>, id: i64, exif: &Exif) -> Result<()> {
          aperture = ?, shutter = ?, taken = ?, maker = ?, style = ?, style_fixed = ?, \
          peripheral = ?, style_read = 1, style_failed = NULL, camera_frame = ?, \
          style_recipe = ?, mosaic = ?, lift = ?, own_render = ?, bracket = ?, shot = ?, \
-         gps_lat = ?, gps_lon = ?, gps_alt = ?, exif_unread = NULL WHERE id = ?",
+         gps_lat = ?, gps_lon = ?, gps_alt = ?, style_settings = ?, \
+         exif_unread = NULL WHERE id = ?",
     )?
     .execute(params![
         exif.make,
@@ -3751,6 +3754,7 @@ fn write_exif(tx: &Transaction<'_>, id: i64, exif: &Exif) -> Result<()> {
         crate::gps_columns(exif.gps).0,
         crate::gps_columns(exif.gps).1,
         crate::gps_columns(exif.gps).2,
+        exif.style.settings,
         id
     ])?;
     Ok(())
@@ -3769,8 +3773,8 @@ fn write_style(tx: &Transaction<'_>, id: i64, style: &StyleTags) -> Result<bool>
     let reframed = camera_frame_now(tx, id)? != style.camera_frame_text();
     tx.prepare_cached(
         "UPDATE files SET maker = ?, style = ?, style_fixed = ?, peripheral = ?, \
-         camera_frame = ?, style_recipe = ?, bracket = ?, shot = ?, style_read = 1, \
-         style_failed = NULL WHERE id = ?",
+         camera_frame = ?, style_recipe = ?, bracket = ?, shot = ?, style_settings = ?, \
+         style_read = 1, style_failed = NULL WHERE id = ?",
     )?
     .execute(params![
         style.maker,
@@ -3781,6 +3785,7 @@ fn write_style(tx: &Transaction<'_>, id: i64, style: &StyleTags) -> Result<bool>
         style.recipe,
         style.sequence_columns().0,
         style.sequence_columns().1,
+        style.settings,
         id
     ])?;
     Ok(reframed)
@@ -9072,6 +9077,7 @@ pub(crate) mod tests {
                      ALTER TABLE files DROP COLUMN sidecar_size; ALTER TABLE files DROP COLUMN sidecar_unsure; \
                      ALTER TABLE files DROP COLUMN edit_marks; \
                      ALTER TABLE versions DROP COLUMN edit_marks; \
+                     ALTER TABLE files DROP COLUMN style_settings; \
                      PRAGMA user_version = 21;",
                 )
                 .unwrap();
@@ -9533,6 +9539,66 @@ pub(crate) mod tests {
                 ("b.raf".to_string(), Some(2.0), 0, None),
                 // The step from 34 reads every DNG row's start again.
                 ("c.DNG".to_string(), None, 1, None),
+            ]
+        );
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A schema 40 library's RAF rows have their maker note read again,
+    /// once, for what was set on top of the simulation; another raw's
+    /// row stays read.
+    #[test]
+    fn a_schema_40_librarys_raf_rows_learn_their_settings() {
+        use greycard_core::testing::raf::raf_head;
+        let dir = scratch("migrate-40-settings");
+        let db = dir.join("library.sqlite");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        for (name, range) in [("a.RAF", 400), ("b.raf", 100)] {
+            std::fs::write(shoot_dir.join(name), raf_head(Some(1), Some(range), None)).unwrap();
+        }
+        image::RgbImage::new(2, 2)
+            .save(shoot_dir.join("c.tif"))
+            .unwrap();
+        let rows = |lib: &Library| -> Vec<(String, i64, Option<String>)> {
+            lib.conn
+                .prepare("SELECT name, style_read, style_settings FROM files ORDER BY name")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let row = |name: &str, read, said: Option<&str>| {
+            (name.to_string(), read, said.map(str::to_string))
+        };
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+            lib.conn
+                .execute_batch(&format!(
+                    "ALTER TABLE files DROP COLUMN style_settings; PRAGMA user_version = {};",
+                    crate::STYLE_SETTINGS_FROM
+                ))
+                .unwrap();
+        }
+        let mut lib = Library::open(&db).unwrap();
+        assert_eq!(
+            rows(&lib),
+            [
+                row("a.RAF", 0, None),
+                row("b.raf", 0, None),
+                row("c.tif", 1, None)
+            ]
+        );
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(
+            rows(&lib),
+            [
+                row("a.RAF", 1, Some("DR400")),
+                row("b.raf", 1, None),
+                row("c.tif", 1, None)
             ]
         );
         drop(lib);
