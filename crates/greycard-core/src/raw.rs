@@ -933,6 +933,8 @@ pub struct Shot {
     pub iso: Option<u32>,
     /// The shutter, in seconds.
     pub exposure_time: Option<f32>,
+    /// The exposure compensation set on the camera, in stops.
+    pub exposure_bias: Option<f32>,
     /// The part of the picture the camera framed, when it framed less
     /// than the raw keeps (an aspect ratio chosen on the body).
     pub camera_frame: Option<CameraFrame>,
@@ -969,8 +971,34 @@ pub struct Shot {
 pub struct ShotSummary {
     /// "Canon EOS R5 · RF50mm F1.2 L USM".
     pub camera: String,
-    /// "50 mm · f/1.2 · 1/250 s · ISO 400".
+    /// "50 mm · f/1.2 · 1/250 s · ISO 400 · -0.7 EV", the compensation
+    /// left out at zero.
     pub exposure: String,
+}
+
+/// How the camera was set to take the frame, beyond the exposure: the
+/// EXIF tags' own numbers, for a display to put in words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Taking {
+    /// `ExposureProgram`: 1 manual, 2 program, 3 aperture priority,
+    /// 4 shutter priority.
+    pub program: Option<u16>,
+    /// `MeteringMode`: 1 average, 2 center-weighted, 3 spot,
+    /// 4 multi-spot, 5 pattern, 6 partial.
+    pub metering: Option<u16>,
+    /// `Flash`: its lowest bit says the flash fired.
+    pub flash: Option<u16>,
+    /// `WhiteBalance`: 0 auto, 1 set by hand.
+    pub white_balance: Option<u16>,
+    /// `LightSource`: the light a white balance was set for.
+    pub light_source: Option<u16>,
+}
+
+impl Taking {
+    /// Whether the flash fired; `None` where the file does not say.
+    pub fn flash_fired(&self) -> Option<bool> {
+        self.flash.map(|f| f & 1 != 0)
+    }
 }
 
 /// The pixels a photosite of a frame whose valid area is `area` (width,
@@ -1016,6 +1044,7 @@ impl Shot {
             .and_then(shutter_text)
             .unwrap_or_default();
         let iso = self.iso.map(|i| format!("ISO {i}")).unwrap_or_default();
+        let bias = self.exposure_bias.and_then(bias_text).unwrap_or_default();
         ShotSummary {
             camera: join([
                 camera_name(make, model).as_str(),
@@ -1029,6 +1058,7 @@ impl Shot {
                 aperture.as_str(),
                 shutter.as_str(),
                 iso.as_str(),
+                bias.as_str(),
             ]),
         }
     }
@@ -1087,6 +1117,12 @@ pub fn aperture_text(f_number: f32) -> String {
         .copied()
         .find(|&f| (f - f_number).abs() <= 0.03 * f_number);
     format!("f/{}", number(marked.unwrap_or(f_number)))
+}
+
+/// An exposure compensation as the camera shows it, in tenths: "+0.3
+/// EV", "-1.0 EV". None for one that rounds to zero, or is no number.
+pub fn bias_text(stops: f32) -> Option<String> {
+    (stops.is_finite() && stops.abs() >= 0.05).then(|| format!("{stops:+.1} EV"))
 }
 
 /// A shutter speed: "1/250 s" under a second, "30 s" at or over one.
@@ -1379,6 +1415,7 @@ mod tests {
             f_number: Some(1.2),
             exposure_time: Some(1.0 / 250.0),
             iso: Some(400),
+            exposure_bias: None,
             focus_distance: Some(2.0),
             camera_frame: None,
             focus_point: None,
@@ -1392,6 +1429,23 @@ mod tests {
             s.exposure,
             "50 mm \u{b7} f/1.2 \u{b7} 1/250 s \u{b7} ISO 400"
         );
+    }
+
+    #[test]
+    fn a_summary_says_a_compensation_that_was_set() {
+        let said = |bias: f32| {
+            let shot = Shot {
+                iso: Some(500),
+                exposure_bias: Some(bias),
+                ..Default::default()
+            };
+            shot.summary("", "").exposure
+        };
+        assert_eq!(said(-67.0 / 100.0), "ISO 500 \u{b7} -0.7 EV");
+        assert_eq!(said(1.0 / 3.0), "ISO 500 \u{b7} +0.3 EV");
+        assert_eq!(said(-1.0), "ISO 500 \u{b7} -1.0 EV");
+        assert_eq!(said(0.0), "ISO 500");
+        assert_eq!(said(f32::NAN), "ISO 500");
     }
 
     #[test]

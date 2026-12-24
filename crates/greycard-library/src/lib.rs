@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use greycard_core::decode::Probe;
-use greycard_core::raw::{Shot, camera_name};
+use greycard_core::raw::{Shot, Taking, camera_name};
 use greycard_edit::baseline::FrameStart;
 use greycard_edit::meta::{Meta, Position};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
@@ -125,7 +125,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = STYLE_SETTINGS_FROM + 1;
+pub const SCHEMA_VERSION: i32 = TAKING_FROM + 1;
 
 /// The version the step that reads keywords again for their paths
 /// steps from: the one number to change when the step is renumbered.
@@ -146,11 +146,17 @@ pub(crate) const EDIT_MARKS_FROM: i32 = 38;
 pub(crate) const RW2_GPS_FROM: i32 = 39;
 
 /// The version the step that adds `style_settings` steps from: the one
-/// number to change when the step is renumbered, [`SCHEMA_VERSION`]
-/// following it. The column holds what a Fujifilm frame had set on top
+/// number to change when the step is renumbered. The column holds what a Fujifilm frame had set on top
 /// of its film simulation (`CameraStyle::settings`), NULL for none and
 /// for other makers.
 pub(crate) const STYLE_SETTINGS_FROM: i32 = 40;
+
+/// The version the step that adds how the camera was set steps from:
+/// the one number to change when the step is renumbered,
+/// [`SCHEMA_VERSION`] following it. The columns hold the exposure
+/// compensation in stops and the EXIF numbers of
+/// `greycard_core::raw::Taking`, NULL where the file does not say.
+pub(crate) const TAKING_FROM: i32 = 41;
 
 /// The step from [`KEYWORD_PATHS_FROM`]. Embedded words are read again
 /// only where they named keywords: a packet that holds paths and no
@@ -617,6 +623,9 @@ const MIGRATIONS: &[(i32, &str)] = &[
     // `style_settings` comes in NULL (`COLUMNS_ADDED`); where it is
     // added, every RAF's maker note is read again once (`WHEN_ADDED`).
     (STYLE_SETTINGS_FROM, ""),
+    // How the camera was set comes in NULL (`COLUMNS_ADDED`); where it is
+    // added, every row's EXIF is read again once (`WHEN_ADDED`).
+    (TAKING_FROM, ""),
 ];
 
 /// The statements a step runs only where it added its columns
@@ -639,6 +648,7 @@ const WHEN_ADDED: &[(i32, &str)] = &[
         STYLE_SETTINGS_FROM,
         "UPDATE files SET style_read = 0 WHERE lower(name) LIKE '%.raf';",
     ),
+    (TAKING_FROM, "UPDATE files SET exif_unread = 1;"),
 ];
 
 /// The columns a step adds, by the version it steps from: added before
@@ -676,6 +686,12 @@ const COLUMNS_ADDED: &[(i32, &str, &str, &str)] = &[
         "INTEGER NOT NULL DEFAULT 0",
     ),
     (STYLE_SETTINGS_FROM, "files", "style_settings", "TEXT"),
+    (TAKING_FROM, "files", "exposure_bias", "REAL"),
+    (TAKING_FROM, "files", "program", "INTEGER"),
+    (TAKING_FROM, "files", "metering", "INTEGER"),
+    (TAKING_FROM, "files", "flash", "INTEGER"),
+    (TAKING_FROM, "files", "white_balance", "INTEGER"),
+    (TAKING_FROM, "files", "light_source", "INTEGER"),
 ];
 
 /// Add any columns in [`COLUMNS_ADDED`] for migration `from` that are missing from their table,
@@ -888,7 +904,13 @@ CREATE TABLE IF NOT EXISTS files (
     sidecar_size  INTEGER,
     sidecar_unsure INTEGER,
     edit_marks    INTEGER NOT NULL DEFAULT 0,
-    style_settings TEXT
+    style_settings TEXT,
+    exposure_bias REAL,
+    program       INTEGER,
+    metering      INTEGER,
+    flash         INTEGER,
+    white_balance INTEGER,
+    light_source  INTEGER
 );
 CREATE INDEX IF NOT EXISTS files_folder ON files(folder);
 CREATE INDEX IF NOT EXISTS files_hash ON files(hash);
@@ -985,7 +1007,9 @@ const COLUMNS: &str = "files.id, files.path, files.size, files.mtime, files.hash
     files.maker, files.style, files.style_fixed, files.peripheral, files.edited, \
     files.turns, files.exported, files.mosaic, files.taken_at, files.shift, files.focus, \
     files.camera_frame, files.lift, files.own_render, files.style_recipe, files.bracket, \
-    files.shot, files.gps_lat, files.gps_lon, files.gps_alt, files.style_settings";
+    files.shot, files.gps_lat, files.gps_lon, files.gps_alt, files.style_settings, \
+    files.exposure_bias, files.program, files.metering, files.flash, files.white_balance, \
+    files.light_source";
 
 /// The columns [`RowMeta`] is read from, in the order `row_meta`
 /// reads them, after the path.
@@ -1153,6 +1177,10 @@ pub struct Exif {
     pub aperture: Option<f64>,
     /// Seconds.
     pub shutter: Option<f64>,
+    /// The exposure compensation, in stops.
+    pub bias: Option<f64>,
+    /// How the camera was set to take it, beyond the exposure.
+    pub taking: Taking,
     /// `YYYY-MM-DD HH:MM:SS`, as far as the file said; lexically
     /// ordered. The camera's own time, never moved by a shift: a list
     /// and the date filter read [`Entry::taken_at`] and
@@ -1362,6 +1390,8 @@ impl Exif {
             focal: probe.focal_length,
             aperture: probe.fnumber,
             shutter: probe.exposure_time,
+            bias: probe.exposure_bias,
+            taking: probe.taking,
             taken: probe.taken.as_deref().and_then(normalize_taken),
             style: StyleTags::default(),
             mosaic: None,
@@ -1388,6 +1418,7 @@ impl Exif {
             focus_distance: None,
             iso: self.iso,
             exposure_time: self.shutter.map(|v| v as f32),
+            exposure_bias: self.bias.map(|v| v as f32),
             camera_frame: self.style.camera_frame,
             focus_point: None,
             // The index keeps it for a frame's start (`RowMeta::lift`),
@@ -3764,6 +3795,14 @@ fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
             focal: row.get(10)?,
             aperture: row.get(11)?,
             shutter: row.get(12)?,
+            bias: row.get(42)?,
+            taking: Taking {
+                program: row.get(43)?,
+                metering: row.get(44)?,
+                flash: row.get(45)?,
+                white_balance: row.get(46)?,
+                light_source: row.get(47)?,
+            },
             taken: row.get(13)?,
             style: StyleTags {
                 maker: row.get(21)?,
