@@ -3295,6 +3295,9 @@ export component App inherits Window {
     // when the file said nothing.
     in property <string> shot-camera;
     in property <string> shot-exposure;
+    // The camera's own picture style, "Classic Chrome": from the
+    // library's index, empty when it holds none for the frame.
+    in property <string> shot-style;
     // "6000 \u{d7} 4000 \u{b7} 24 MP": the developed picture's size,
     // from the develop rather than the file, so a picture that is
     // not a raw reads the same way.
@@ -6951,6 +6954,7 @@ export component App inherits Window {
                             file-name: root.file-name;
                             file-companion: root.file-companion;
                             shot-camera: root.shot-camera;
+                            shot-style: root.shot-style;
                             shot-exposure: root.shot-exposure;
                             shot-size: root.shot-size;
                             shot-time: root.shot-time;
@@ -8154,6 +8158,7 @@ export component App inherits Window {
                                 file-name: root.file-name;
                                 file-companion: root.file-companion;
                                 shot-camera: root.shot-camera;
+                                shot-style: root.shot-style;
                                 shot-exposure: root.shot-exposure;
                                 shot-size: root.shot-size;
                                 shot-time: root.shot-time;
@@ -8516,6 +8521,7 @@ export component App inherits Window {
                     file-name: root.file-name;
                     file-companion: root.file-companion;
                     shot-camera: root.shot-camera;
+                    shot-style: root.shot-style;
                     shot-exposure: root.shot-exposure;
                     shot-size: root.shot-size;
                     shot-time: root.shot-time;
