@@ -5903,6 +5903,43 @@ fn move_on_advances_after_a_key_stops_at_the_end_and_undo_goes_back() {
     assert_eq!(crate::testing::toast(&app), "No label");
 }
 
+/// A frame the loupe is on before the index has its row says when it was
+/// taken once the pass reaches it, as it says its camera, with no step to
+/// another frame and back.
+#[test]
+fn the_time_fills_when_the_pass_reaches_the_frame_under_the_loupe() {
+    use greycard_library::fixture::{R6, write_frame};
+    let dir = crate::testing::scratch_dir("cull-late-time");
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dunce::canonicalize(&dir).unwrap();
+    let file = dir.join("a.tif");
+    write_frame(&file, &R6, 1);
+    let db = dir.join("index").join("library.sqlite");
+    drop(greycard_library::Library::open(&db).unwrap());
+    let app = window(1);
+    let (state, _worker) = state_for(&app, vec![file]);
+    state.borrow_mut().views.index_reader =
+        Some(greycard_library::Library::open_read_only(&db).unwrap());
+    app.invoke_select(0);
+    enter_cull(&mut state.borrow_mut(), &app, 1);
+    cull_select(&mut state.borrow_mut(), &app, 0);
+    assert_eq!(app.get_shot_camera(), "", "not indexed yet");
+    assert_eq!(app.get_shot_time(), "");
+
+    let mut writer = greycard_library::Library::open(&db).unwrap();
+    writer.index_folder(&dir, &mut |_| {}).unwrap();
+    drop(writer);
+    crate::library::reread(&state, &app, false);
+    assert!(app.get_shot_camera().contains("EOS R6"), "the pass's");
+    assert_eq!(app.get_shot_time(), "2026-09-21 20:05:00");
+    assert_eq!(app.get_shot_when(), "Sep 21, 20:05");
+    // The window's callbacks hold the state, so the reader must
+    // be closed here or Windows keeps the folder locked.
+    state.borrow_mut().views.index_reader = None;
+    drop(state);
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// The camera and the exposure under the file's name follow the
 /// focus in culling, one compared frame to the next, from the
 /// index; a frame the index lacks reads empty.
