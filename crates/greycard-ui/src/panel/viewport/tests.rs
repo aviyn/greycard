@@ -256,6 +256,35 @@ fn develops_info_card_is_one_line_and_its_click_is_told() {
     assert_eq!(told.get(), 2);
 }
 
+/// The open card is as tall with no size as with one, in the Loupe, where
+/// Camera JPEG has none, and in Develop, where it comes with the develop:
+/// the panel under it stays where it is (issue 595).
+#[test]
+fn the_info_card_keeps_its_height_with_no_size() {
+    let app = window(1);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_file_name("A.RAF".into());
+    app.set_shot_camera("Fujifilm X-T5".into());
+    app.set_shot_exposure("1/250 s".into());
+    app.set_shot_time("2026-07-25 10:08:05".into());
+    app.set_info_expanded(true);
+    app.set_culling(false);
+    let height = |size: &str| {
+        app.set_shot_size(size.into());
+        crate::testing::settle(&app);
+        let card =
+            i_slint_backend_testing::ElementHandle::find_by_element_id(&app, "PhotoCard::card")
+                .next()
+                .expect("the card");
+        crate::testing::bounds_of(&card).1.height
+    };
+    for tab in ["Cull", "Info"] {
+        app.set_panel_tab(tab.into());
+        let developed = height("7728 \u{d7} 5152 \u{b7} 40 MP");
+        assert_eq!(height(""), developed, "{tab}");
+    }
+}
+
 /// The card opened shows the camera's style on a line of its own, and
 /// no line for a frame with none, in Develop's Info and in the Loupe.
 #[test]
